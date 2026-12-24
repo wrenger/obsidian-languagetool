@@ -23,35 +23,26 @@ export function lintClass(categoryId: string, ruleId: string): LintClass {
     }
 }
 
-export function setDifference<T>(setA: Set<T>, setB: Set<T>): Set<T> {
-    const difference = new Set(setA);
-    for (const elem of setB) {
-        difference.delete(elem);
-    }
-    return difference;
+/** Elements of `a` followed by the elements only in `b` */
+export function setUnion<T>(a: Iterable<T>, b: Iterable<T>): Set<T> {
+    return new Set([...a, ...b]);
 }
-export function setUnion<T>(setA: Set<T>, setB: Set<T>): Set<T> {
-    const union = new Set(setA);
-    for (const elem of setB) {
-        union.add(elem);
-    }
-    return union;
-}
-export function setIntersect<T>(setA: Set<T>, setB: Set<T>): Set<T> {
-    const intersection = new Set<T>();
-    for (const elem of setB) {
-        if (setA.has(elem)) {
-            intersection.add(elem);
-        }
-    }
-    return intersection;
+
+/** Like `setUnion`, but returns an array */
+export function arrayUnion<T>(a: Iterable<T>, b: Iterable<T>): T[] {
+    return [...setUnion(a, b)];
 }
 
 export function isWord(text: string): boolean {
     return /^(?=.*\p{L})[\P{P}_-](?:\S*[\P{P}_-])?$/u.test(text.trim());
 }
 
-export function cmpIgnoreCase(a: string, b: string): number {
+/** Whether this is a single-word lint, as typos cannot be distinguished reliably */
+export function canAddToDictionary(match: { text: string; categoryId: string }): boolean {
+    return match.categoryId !== "SYNONYMS" && isWord(match.text);
+}
+
+export function cmpLocale(a: string, b: string): number {
     return a.localeCompare(b);
 }
 

@@ -44,7 +44,7 @@ The following settings can be in the note's properties:
 lt-language: en-US     // text: language code or "auto"
 lt-picky: true         // boolean: Provide more style suggestions
 lt-autoCheck: true     // boolean: Check as you type
-lt-dictionary:         // multitext: Ingored word
+lt-dictionary:         // multitext: Ignored words (in addition to the global dictionary)
   - foo
   - bar
 lt-disabledRules:      // multitext: Ignored rules

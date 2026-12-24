@@ -7,11 +7,12 @@ import {
     Notice,
     Plugin,
     PluginManifest,
+    editorInfoField,
     setIcon,
     setTooltip,
 } from "obsidian";
 import { EditorView } from "@codemirror/view";
-import { ChangeSpec, StateEffect } from "@codemirror/state";
+import { ChangeSpec, EditorState, StateEffect } from "@codemirror/state";
 import {
     endpointFromUrl,
     LTOptions,
@@ -29,7 +30,7 @@ import {
     clearUnderlinesInRange,
     underlineDecoration,
 } from "./editor/underlines";
-import { lintClass, cmpIgnoreCase, isWord } from "./helpers";
+import { arrayUnion, canAddToDictionary, cmpLocale, lintClass } from "./helpers";
 import * as markdown from "./markdown/parser";
 import { RefreshableTask } from "./refreshableTask";
 
@@ -112,7 +113,7 @@ export default class LanguageToolPlugin extends Plugin {
         await this.settings.update(current => {
             const dictionary = new Set(current.dictionary.map(w => w.trim()));
             dictionary.delete("");
-            return { dictionary: [...dictionary].sort(cmpIgnoreCase) };
+            return { dictionary: [...dictionary].sort(cmpLocale) };
         });
         this.ensureNetworkTasks();
     }
@@ -253,22 +254,10 @@ export default class LanguageToolPlugin extends Plugin {
 
                 let match = singleMatchAtCursor(editor, 0);
                 if (!match) return checking ? false : undefined;
-                if (!isWord(match.text)) return checking ? false : undefined;
+                if (!canAddToDictionary(match)) return checking ? false : undefined;
                 if (checking) return true;
 
-                editorView.dispatch({
-                    effects: [clearMatchingUnderlines.of(m => m.text == match.text)],
-                });
-
-                this.settings
-                    .update(current => ({ dictionary: [...current.dictionary, match.text.trim()] }))
-                    .then(
-                        () => {},
-                        e => {
-                            console.error(e);
-                            this.pushLogs(e as Error);
-                        },
-                    );
+                void this.addToDictionary(editorView, match);
             },
         });
     }
@@ -301,8 +290,6 @@ export default class LanguageToolPlugin extends Plugin {
     private registerMenuItems() {
         this.registerEvent(
             this.app.workspace.on("editor-menu", (menu, editor, view) => {
-                console.debug(menu);
-
                 // @ts-expect-error, not typed
                 const editorView = editor.cm as EditorView;
                 this.populateSuggestionMenu(menu, editorView);
@@ -328,13 +315,15 @@ export default class LanguageToolPlugin extends Plugin {
         while (cursor.value != null && cursor.from <= selection.to) {
             populated = true;
             const match = (cursor.value.spec as { underline: api.LTMatch }).underline;
+            // Copy the range, as the cursor is advanced before the menu callbacks run
+            const range = { from: cursor.from, to: cursor.to };
             menu.addItem(item => {
                 item.setTitle(`LanguageTool (${match.text})`);
                 item.setIcon("spell-check");
                 item.setSection("spellcheck");
                 // @ts-expect-error, not typed
                 const submenu = (item as { setSubmenu: () => Menu }).setSubmenu();
-                this.populateSuggestionSubmenu(submenu, match, cursor, editor);
+                this.populateSuggestionSubmenu(submenu, match, range, editor);
             });
             cursor.next();
         }
@@ -379,19 +368,11 @@ export default class LanguageToolPlugin extends Plugin {
         submenu.addSeparator();
 
         // single word lints
-        if (isWord(match.text)) {
+        if (canAddToDictionary(match)) {
             submenu.addItem(subItem => {
                 subItem.setTitle("Add to dictionary");
                 subItem.setIcon("plus-with-circle");
-                subItem.onClick(async () => {
-                    await this.settings.update(current => ({
-                        dictionary: [...current.dictionary, match.text.trim()].sort(cmpIgnoreCase),
-                    }));
-                    await this.syncDictionary();
-                    editor.dispatch({
-                        effects: [clearMatchingUnderlines.of(m => m.text === match.text)],
-                    });
-                });
+                subItem.onClick(() => this.addToDictionary(editor, match));
             });
         }
         // Don't show this for obvious typos
@@ -408,17 +389,7 @@ export default class LanguageToolPlugin extends Plugin {
                 submenu.addItem(subItem => {
                     subItem.setTitle("Disable rule");
                     subItem.setIcon("circle-off");
-                    subItem.onClick(async () => {
-                        await this.settings.update(current => ({
-                            disabledRules: [...current.disabledRules, match.ruleId].sort(
-                                cmpIgnoreCase,
-                            ),
-                        }));
-
-                        editor.dispatch({
-                            effects: [clearMatchingUnderlines.of(m => m.ruleId === match.ruleId)],
-                        });
-                    });
+                    subItem.onClick(() => this.disableRule(editor, match));
 
                     // @ts-expect-error, not typed
                     const dom = subItem.dom as HTMLElement;
@@ -545,11 +516,50 @@ export default class LanguageToolPlugin extends Plugin {
             .showAtPosition({ x: statusBarIconRect.right + 5, y: (statusBarRect?.top || 0) - 5 });
     }
 
+    /** Add the matched word to the global dictionary and remove its underlines. */
+    public async addToDictionary(editor: EditorView, match: api.LTMatch): Promise<void> {
+        const word = match.text.trim();
+        // Saving also triggers the sync with the remote dictionary
+        await this.updateAndClear(
+            editor,
+            current => ({ dictionary: arrayUnion(current.dictionary, [word]).sort(cmpLocale) }),
+            m => m.text.trim() === word,
+        );
+    }
+
+    /** Disable the matched rule globally and remove its underlines. */
+    public async disableRule(editor: EditorView, match: api.LTMatch): Promise<void> {
+        await this.updateAndClear(
+            editor,
+            current => ({
+                disabledRules: arrayUnion(current.disabledRules, [match.ruleId]).sort(cmpLocale),
+            }),
+            m => m.ruleId === match.ruleId,
+        );
+    }
+
+    /** Keeps the underlines if the settings could not be saved. */
+    private async updateAndClear(
+        editor: EditorView,
+        update: (current: Readonly<LTOptions>) => Partial<LTOptions>,
+        matcher: (match: api.LTMatch) => boolean,
+    ): Promise<void> {
+        try {
+            await this.settings.update(update);
+            editor.dispatch({ effects: [clearMatchingUnderlines.of(matcher)] });
+        } catch (e) {
+            console.error(e);
+            this.pushLogs(e as Error);
+        }
+    }
+
     /**
-     * Get the settings for the current file, where values might be reconfigured in the frontmatter.
+     * Get the settings for the file of this editor, where values might be reconfigured in the frontmatter.
+     * This is not necessarily the active file, e.g., if the user switches panes before an auto-check.
      */
-    public getActiveFileSettings(): LTOptions {
-        const file = this.app.workspace.getActiveFile();
+    public getEditorSettings(state: EditorState): LTOptions {
+        const info = state.field(editorInfoField, false);
+        const file = info ? info.file : this.app.workspace.getActiveFile();
         const cache = file && this.app.metadataCache.getFileCache(file);
 
         // /* eslint-disable @typescript-eslint/no-unsafe-assignment */
@@ -568,20 +578,20 @@ export default class LanguageToolPlugin extends Plugin {
             if (typeof autoCheck === "boolean") settings.shouldAutoCheck = autoCheck;
             if (typeof picky === "boolean") settings.pickyMode = picky;
             if (Array.isArray(dictionary) && dictionary.every(item => typeof item === "string"))
-                settings.dictionary = dictionary;
+                settings.dictionary = arrayUnion(settings.dictionary, dictionary);
             if (
                 Array.isArray(disabledRules) &&
                 disabledRules.every(item => typeof item === "string")
             )
-                settings.disabledRules = [...settings.disabledRules, ...disabledRules];
+                settings.disabledRules = arrayUnion(settings.disabledRules, disabledRules);
             if (
                 Array.isArray(disabledCategories) &&
                 disabledCategories.every(item => typeof item === "string")
             )
-                settings.disabledCategories = [
-                    ...settings.disabledCategories,
-                    ...disabledCategories,
-                ];
+                settings.disabledCategories = arrayUnion(
+                    settings.disabledCategories,
+                    disabledCategories,
+                );
             return settings;
         }
         // /* eslint-enable @typescript-eslint/no-unsafe-assignment */
@@ -596,7 +606,7 @@ export default class LanguageToolPlugin extends Plugin {
         auto: boolean = false,
         range?: api.LTRange,
     ): Promise<boolean> {
-        let settings = this.getActiveFileSettings();
+        let settings = this.getEditorSettings(editor.state);
 
         const selection = editor.state.selection.main;
         if (!range && !selection.empty) range = { ...selection };
@@ -771,7 +781,7 @@ export default class LanguageToolPlugin extends Plugin {
         }
 
         if (!current()) return;
-        const dictionary = [...new Set(await api.words(options, apiKey))].sort(cmpIgnoreCase);
+        const dictionary = [...new Set(await api.words(options, apiKey))].sort(cmpLocale);
         if (current()) await this.settings.applyDictionarySync(dictionary, edits, current);
     }
 }

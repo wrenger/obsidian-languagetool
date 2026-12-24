@@ -1,9 +1,9 @@
 import { pluginStorage } from "./obsidian";
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { EditorState, StateEffect } from "@codemirror/state";
+import { EditorState, StateEffect, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { addUnderline } from "../editor/underlines";
-import type { App, PluginManifest, RequestUrlResponse } from "obsidian";
+import { addUnderline, underlineDecoration } from "../editor/underlines";
+import type { App, MarkdownFileInfo, PluginManifest, RequestUrlResponse } from "obsidian";
 import type { RefreshableTask } from "../refreshableTask";
 import type { LTOptions } from "../settings";
 
@@ -13,6 +13,7 @@ let remote: Set<string>;
 
 const { default: LanguageToolPlugin } = await import("../main");
 const api = await import("../api");
+const { editorInfoField } = await import("obsidian");
 const { LTSettingsTab } = await import("../settings");
 const { words: requestWords, wordsAdd: addWord, wordsDel: deleteWord } = api;
 type TestPlugin = InstanceType<typeof LanguageToolPlugin>;
@@ -92,7 +93,7 @@ test.each([
             data: null,
         };
         spyOn(api, "check").mockResolvedValue([match]);
-        spyOn(plugin, "getActiveFileSettings").mockImplementation(() => plugin.settings.options);
+        spyOn(plugin, "getEditorSettings").mockImplementation(() => plugin.settings.options);
         let underlines = 0;
         const editor = {
             state: EditorState.create({ doc: " word " }),
@@ -112,6 +113,97 @@ test.each([
         expect(api.wordsAdd).not.toHaveBeenCalled();
     },
 );
+
+test("note dictionary extends the global dictionary without modifying it", async () => {
+    await plugin.settings.update({ dictionary: ["global"], syncDictionary: false });
+    // The editor's own file has to be used, even if another one is active
+    Object.assign(plugin.app, {
+        workspace: { getActiveFile: () => "active.md" },
+        metadataCache: {
+            getFileCache: (file: unknown) => ({
+                frontmatter: { "lt-dictionary": file === "own.md" ? ["note", "global"] : ["other"] },
+            }),
+        },
+    });
+    const info = { file: "own.md" } as unknown as MarkdownFileInfo;
+    const state = EditorState.create({ extensions: [editorInfoField.init(() => info)] });
+
+    expect(plugin.getEditorSettings(state).dictionary).toEqual(["global", "note"]);
+    expect(plugin.getEditorSettings(EditorState.create()).dictionary).toEqual(["global", "other"]);
+    expect(plugin.settings.options.dictionary).toEqual(["global"]);
+});
+
+/** Records menu entries, so that they can be clicked after the menu was built */
+class FakeMenu {
+    items: { title: unknown; click?: () => unknown; submenu?: FakeMenu }[] = [];
+    addSeparator() {}
+    addItem(build: (item: unknown) => void) {
+        const entry: FakeMenu["items"][number] = { title: "" };
+        this.items.push(entry);
+        build({
+            setTitle: (title: unknown) => (entry.title = title),
+            setIcon() {},
+            setSection() {},
+            setSubmenu: () => (entry.submenu = new FakeMenu()),
+            onClick: (click: () => unknown) => (entry.click = click),
+        });
+    }
+    find(title: string) {
+        return this.items.find(item => item.title === title);
+    }
+}
+
+function openMenu(categoryId: string) {
+    const lint = (text: string, from: number) =>
+        addUnderline.of({
+            text,
+            range: { from, to: from + text.length },
+            categoryId,
+            ruleId: categoryId,
+            title: "",
+            message: "",
+            replacements: ["fixed"],
+            data: null,
+        });
+    const editor = {
+        state: EditorState.create({ doc: "frst scnd frst", extensions: [underlineDecoration] }),
+        dispatch(spec: TransactionSpec) {
+            this.state = this.state.update(spec).state;
+        },
+    };
+    editor.dispatch({ effects: [lint("frst", 0), lint("scnd", 5), lint("frst", 10)] });
+    const menu = new FakeMenu();
+    (
+        plugin as unknown as { populateSuggestionMenu(menu: unknown, editor: unknown): boolean }
+    ).populateSuggestionMenu(menu, editor);
+    return { editor, submenu: menu.items[0].submenu! };
+}
+
+test("context menu applies suggestions to the selected underline", () => {
+    const { editor, submenu } = openMenu("TYPOS");
+    submenu.find('"fixed"')!.click!();
+    expect(editor.state.doc.toString()).toBe("fixed scnd frst");
+    expect(editor.state.field(underlineDecoration).size).toBe(2);
+});
+
+test("context menu ignores only the selected underline", () => {
+    const { editor, submenu } = openMenu("SYNONYMS");
+    expect(submenu.find("Add to dictionary")).toBeUndefined();
+    submenu.find("Ignore suggestion")!.click!();
+    const remaining: number[] = [];
+    editor.state.field(underlineDecoration).between(0, 14, from => void remaining.push(from));
+    expect(remaining).toEqual([5, 10]);
+});
+
+test("context menu adds words without waiting for the dictionary sync", async () => {
+    await plugin.settings.update({ syncDictionary: true });
+    await dictionaryTask().ensure();
+    spyOn(api, "wordsAdd").mockImplementation(() => new Promise(() => {}));
+    const { editor, submenu } = openMenu("TYPOS");
+    await submenu.find("Add to dictionary")!.click!();
+    expect(plugin.settings.options.dictionary).toContain("frst");
+    expect(editor.state.field(underlineDecoration).size).toBe(1);
+});
 
 test("migrates unsynchronized edits from the remote snapshot", async () => {
     spyOn(plugin, "loadData").mockResolvedValue({

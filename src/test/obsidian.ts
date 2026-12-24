@@ -1,4 +1,5 @@
 import { mock } from "bun:test";
+import { StateField } from "@codemirror/state";
 import type { App, PluginManifest, RequestUrlParam, RequestUrlResponse } from "obsidian";
 
 export const pluginStorage = {
@@ -33,6 +34,7 @@ mock.module("obsidian", () => ({
     ButtonComponent: class {},
     MarkdownView: class {},
     Menu: class {},
+    editorInfoField: StateField.define<unknown>({ create: () => null, update: value => value }),
     setIcon() {},
     setTooltip() {},
     requestUrl(_request: RequestUrlParam): Promise<RequestUrlResponse> {

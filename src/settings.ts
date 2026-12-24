@@ -11,7 +11,7 @@ import {
 
 import LanguageToolPlugin from "./main";
 import * as api from "./api";
-import { cmpIgnoreCase } from "./helpers";
+import { arrayUnion, cmpLocale, setUnion } from "./helpers";
 
 export const SUGGESTIONS = 8;
 const DEFAULT_SECRET_APIKEY = "languagetool-apikey";
@@ -91,17 +91,17 @@ export const LANGUAGE_VARIETIES: LanguageVariety[] = [
 
 export class Endpoint {
     url: string;
-    requestsPerSec: number;
+    requestsPerMin: number;
     maxSize: number;
 
-    constructor(url: string, requestsPerSec: number, maxSize: number) {
+    constructor(url: string, requestsPerMin: number, maxSize: number) {
         this.url = url;
-        this.requestsPerSec = requestsPerSec;
+        this.requestsPerMin = requestsPerMin;
         this.maxSize = maxSize;
     }
     /** Return the minimum delay in ms */
     get minDelay() {
-        return (60 / this.requestsPerSec) * 1000;
+        return (60 / this.requestsPerMin) * 1000;
     }
 }
 
@@ -205,7 +205,7 @@ export class LTSettings {
             const after = new Set(updatedOptions.dictionary);
             let edits = [...updatedOptions.pendingDictEdits];
             let revision = edits.reduce((latest, edit) => Math.max(latest, edit.revision), 0);
-            for (const word of new Set([...before, ...after])) {
+            for (const word of setUnion(before, after)) {
                 if (before.has(word) === after.has(word)) continue;
                 edits = edits.filter(edit => edit.word !== word);
                 edits.push({ word, present: after.has(word), revision: ++revision });
@@ -302,7 +302,7 @@ export class LTSettings {
                     Array.isArray(data.remoteDictionary) ? (data.remoteDictionary as string[]) : [],
                 );
                 const edits: DictEdit[] = [];
-                for (const word of new Set([...local, ...remote])) {
+                for (const word of setUnion(local, remote)) {
                     if (local.has(word) !== remote.has(word)) {
                         edits.push({ word, present: local.has(word), revision: edits.length + 1 });
                     }
@@ -464,7 +464,7 @@ export class LTSettingsTab extends PluginSettingTab {
             const language = key.split(".")[1];
             await this.plugin.settings.update(current => ({
                 preferredLanguages: value
-                    ? [...new Set([...current.preferredLanguages, language])]
+                    ? arrayUnion(current.preferredLanguages, [language])
                     : current.preferredLanguages.filter(code => code !== language),
             }));
         } else if (key.startsWith("languageVariety.")) {
@@ -508,9 +508,7 @@ export class LTSettingsTab extends PluginSettingTab {
                             v => {
                                 this.plugin.settings
                                     .update(current => ({
-                                        [key]: [...new Set([...current[key], v])].sort(
-                                            cmpIgnoreCase,
-                                        ),
+                                        [key]: arrayUnion(current[key], [v]).sort(cmpLocale),
                                     }))
                                     .then(
                                         () => {
@@ -690,7 +688,7 @@ export class LTSettingsTab extends PluginSettingTab {
                                                 candidate => candidate.code === language.code,
                                             ) === index,
                                     )
-                                    .sort((a, b) => cmpIgnoreCase(a.name, b.name))
+                                    .sort((a, b) => cmpLocale(a.name, b.name))
                                     .map(language => ({
                                         name: language.name,
                                         control: {

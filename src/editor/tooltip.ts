@@ -3,7 +3,7 @@ import { Extension } from "@codemirror/state";
 import { lintClass } from "../helpers";
 import { ButtonComponent, setIcon } from "obsidian";
 import { default as LanguageToolPlugin } from "../main";
-import { clearUnderlinesInRange, underlineDecoration, clearMatchingUnderlines } from "./underlines";
+import { clearUnderlinesInRange, underlineDecoration } from "./underlines";
 import * as api from "../api";
 import { SUGGESTIONS } from "../settings";
 
@@ -42,16 +42,7 @@ function createTooltip(
                 container.createDiv({ cls: "lt-ignore-btn" }, button => {
                     setIcon(button.createSpan(), "plus-with-circle");
                     button.createSpan({ text: "Add to dictionary" });
-                    button.onclick = async () => {
-                        // Add to global dictionary
-                        let dictionary = new Set(plugin.settings.options.dictionary);
-                        dictionary.add(match.text.trim());
-                        await plugin.settings.update({ dictionary: [...dictionary].sort() });
-                        // Remove other underlines with the same word
-                        view.dispatch({
-                            effects: [clearMatchingUnderlines.of(m => m.text === match.text)],
-                        });
-                    };
+                    button.onclick = () => plugin.addToDictionary(view, match);
                 });
             } else {
                 container.createDiv({ cls: "lt-ignore-btn" }, button => {
@@ -64,20 +55,7 @@ function createTooltip(
                     container.createDiv({ cls: "lt-ignore-btn" }, button => {
                         setIcon(button.createSpan(), "circle-off");
                         button.createSpan({ text: "Disable rule" });
-                        button.onclick = async () => {
-                            let disabledRules = new Set(plugin.settings.options.disabledRules);
-                            disabledRules.add(ruleId);
-                            await plugin.settings.update({
-                                disabledRules: [...disabledRules].sort(),
-                            });
-
-                            // Remove other underlines of the same rule
-                            view.dispatch({
-                                effects: [
-                                    clearMatchingUnderlines.of(match => match.ruleId === ruleId),
-                                ],
-                            });
-                        };
+                        button.onclick = () => plugin.disableRule(view, match);
                     });
                 }
             }
