@@ -89,6 +89,7 @@ test.each([
             title: "",
             message: "",
             replacements: [],
+            data: null,
         };
         spyOn(api, "check").mockResolvedValue([match]);
         spyOn(plugin, "getActiveFileSettings").mockImplementation(() => plugin.settings.options);

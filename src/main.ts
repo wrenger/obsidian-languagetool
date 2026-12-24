@@ -471,6 +471,7 @@ export default class LanguageToolPlugin extends Plugin {
                             categoryId: "SYNONYMS",
                             ruleId: "SYNONYMS",
                             replacements,
+                            data: null,
                         }),
                     ],
                 }),

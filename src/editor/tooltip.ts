@@ -85,19 +85,26 @@ function createTooltip(
                 container.createDiv({ cls: "lt-info-button clickable-icon" }, button => {
                     setIcon(button, "info");
                     button.onclick = () => {
-                        const popup = activeDocument.getElementsByClassName("lt-info-box").item(0);
-                        if (popup) popup.toggleAttribute("hidden");
+                        root.querySelector(".lt-info-box")?.toggleAttribute("hidden");
                     };
                 });
             });
         });
-        root.createDiv({ cls: "lt-info-box", attr: { hidden: true } }, popup => {
+        const infoAttr: Record<string, string | number | boolean> = {};
+        if (!plugin.settings.options.debugMode) infoAttr.hidden = true;
+        root.createDiv({ cls: "lt-info-box", attr: infoAttr }, popup => {
             // \u00A0 is a non-breaking space
             popup.createDiv({ cls: "lt-info", text: `Category:\u00A0${category}` });
             popup.createDiv({ cls: "lt-info", text: `Rule:\u00A0${ruleId}` });
+            popup.createDiv({ cls: "lt-info", text: `Match:\u00A0${JSON.stringify(match.text)}` });
             popup.createDiv({
                 cls: "lt-info",
-                text: `Text:\u00A0${match.text} (${range.from}-${range.to})`,
+                text: `Document:\u00A0${JSON.stringify(view.state.doc.sliceString(range.from, range.to))} (${range.from}-${range.to})`,
+            });
+            popup.createDiv({ cls: "lt-info", text: "Data:" });
+            popup.createEl("pre", {
+                cls: "lt-info lt-info-data",
+                text: JSON.stringify(match.data, null, 2),
             });
         });
     });
@@ -188,9 +195,21 @@ export const baseTheme = EditorView.baseTheme({
                 },
             },
             "& > .lt-info-box": {
-                padding: "5px 0px 0px 0px",
-                overflowX: "scroll",
+                padding: "5px 12px 5px 12px",
+                maxHeight: "200px",
+                overflow: "auto",
                 color: "var(--text-muted)",
+                "& > .lt-info": { margin: "2px 0", wordBreak: "break-word" },
+                "& > .lt-info-data": {
+                    margin: "2px 0",
+                    padding: "4px 6px",
+                    fontSize: "var(--code-size)",
+                    fontFamily: "var(--font-monospace)",
+                    whiteSpace: "pre-wrap",
+                    wordBreak: "break-word",
+                    backgroundColor: "var(--background-primary)",
+                    borderRadius: "var(--radius-s)",
+                },
             },
         },
     },

@@ -14,6 +14,7 @@ export interface LTMatch {
     replacements: string[];
     categoryId: string;
     ruleId: string;
+    data: JsonValue;
 }
 
 export interface LTRange {
@@ -92,6 +93,7 @@ export async function check(
             replacements: jsonPathA<string>("$.replacements[*].value@string()", match),
             categoryId: jsonPath<string>("$.rule.category.id@string()", match),
             ruleId: jsonPath<string>("$.rule.id@string()", match),
+            data: match,
         };
     });
 }

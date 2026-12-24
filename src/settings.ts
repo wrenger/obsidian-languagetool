@@ -365,6 +365,7 @@ export interface LTOptions {
 
     longCheckNotification: boolean;
     injectProperties: boolean;
+    debugMode: boolean;
 }
 
 export const DEFAULT_SETTINGS: LTOptions = {
@@ -390,6 +391,7 @@ export const DEFAULT_SETTINGS: LTOptions = {
     disabledRules: [],
     longCheckNotification: true,
     injectProperties: true,
+    debugMode: false,
 };
 
 class InputModal extends Modal {
@@ -802,6 +804,11 @@ export class LTSettingsTab extends PluginSettingTab {
                         name: "Inject property types",
                         desc: "Define the properties for note-specific LanguageTool settings.",
                         control: { type: "toggle", key: "injectProperties" },
+                    },
+                    {
+                        name: "Debug mode",
+                        desc: "Show the extra tooltip info (category, rule, text range) by default.",
+                        control: { type: "toggle", key: "debugMode" },
                     },
                     {
                         name: "Copy error logs to clipboard",
